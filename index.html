@@ -1347,7 +1347,7 @@ const BELISHA=new THREE.MeshBasicMaterial({color:0xffb02e});
   const blueSign=(l1,l2,l3)=>{const c=document.createElement('canvas');c.width=768;c.height=320;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,768,320);x.fillStyle='#1f4fa8';x.fillRect(8,8,752,304);
     x.fillStyle='#fff';x.font='bold 54px Arial, sans-serif';x.fillText(l1,40,92);x.font='bold 92px Arial, sans-serif';let fs=92;while(x.measureText(l2).width>600&&fs>40){fs-=4;x.font='bold '+fs+'px Arial, sans-serif'}x.fillText(l2,40,206);x.font='bold 50px Arial, sans-serif';x.fillText(l3,40,280);
     x.beginPath();x.moveTo(690,250);x.lineTo(640,170);x.lineTo(670,170);x.lineTo(670,80);x.lineTo(710,80);x.lineTo(710,170);x.lineTo(740,170);x.closePath();x.fill();return new THREE.CanvasTexture(c)};
-  const gantry2=(x,z,ry,tex)=>{const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry;const W=3*T;
+  const gantry2=(x,z,ry,tex,Wg)=>{const g=new THREE.Group();g.position.set(x,0,z);g.rotation.y=ry;const W=Wg||3*T;
     for(const s2 of [-1,1]){const p=new THREE.Mesh(unitBox,postM);p.scale.set(8,235,8);p.position.set(s2*W*.52,117.5,0);g.add(p)}
     const beam=new THREE.Mesh(unitBox,postM);beam.scale.set(W*1.06,8,8);beam.position.y=231;g.add(beam);
     const f=new THREE.Mesh(new THREE.PlaneGeometry(T*1.7,T*.71),new THREE.MeshBasicMaterial({map:tex}));f.position.set(0,182,4);g.add(f);const bk=new THREE.Mesh(unitBox,postM);bk.scale.set(T*1.74,T*.75,3);bk.position.y=182;g.add(bk);scene.add(g)};
@@ -1358,7 +1358,7 @@ const BELISHA=new THREE.MeshBasicMaterial({color:0xffb02e});
     const stop=M.uE,ust=M.uS,O=M.out;
     const beam=(w,a,b,y,th,ht,mat)=>{const m=new THREE.Mesh(unitBox,mat);const [x,z]=P((a+b)/2,w);if(H)m.scale.set(b-a,ht,th);else m.scale.set(th,ht,b-a);m.position.set(x,y,z);m.castShadow=true;scene.add(m)};
     const DP=DEPOTS.find(d=>d.M===M)||{side:0,gap0:1e9,gap1:-1e9};
-    for(const ew of [w0+7,w1-7]){const gapSide=(DP.side<0)===(ew<wm);const segs=gapSide?[[ust,DP.gap0],[DP.gap1,stop]]:[[ust,stop]];for(const [a,b] of segs){beam(ew,a,b,12,4,7,steel);beam(ew,a,b,24,4,7,steel)}} // double steel crash barrier on both edges, with a gap into the coach depot
+    for(const ew of [w0+7,w1-7]){const gapSide=DP.side!==0&&(DP.side<0)===(ew<wm);const segs=gapSide?[[ust,DP.gap0],[DP.gap1,stop]]:[[ust,stop]];for(const [a,b] of segs){beam(ew,a,b,12,4,7,steel);beam(ew,a,b,24,4,7,steel)}} // double steel crash barrier on both edges, with a gap into the coach depot
     beam(wm,ust+T,stop,14,16,28,concrete);beam(wm,ust+T,stop,30,6,4,steel); // concrete central barrier with a steel cap
     for(let u=ust;u<stop;u+=T*.5){const inGap=u>DP.gap0&&u<DP.gap1;if(!(inGap&&DP.side<0))posts.push(P(u,w0+9));if(!(inGap&&DP.side>0))posts.push(P(u,w1-9))}
     for(let u=ust+2*T;u<stop-T;u+=T*5)lights.push({p:P(u,wm),H});
@@ -1366,9 +1366,11 @@ const BELISHA=new THREE.MeshBasicMaterial({color:0xffb02e});
     const miles=Math.round(len/T/4),toTown=blueSign(M.name+'  ·  '+(M.link?'Link':H?(O>0?'The East':'The West'):'The South'),M.town,miles+' mi'),toLdn=blueSign(M.name+'  ·  '+(M.link?'Link':'Central'),M.from||'London',miles+' mi'),welcome=blueSign('Welcome to',M.town,'Please drive carefully');
     const lane=d=>H?(d>0?(M.c-.5)*T:(M.c+2.5)*T):(d>0?(M.c+2.5)*T:(M.c-.5)*T),face=d=>H?(d>0?-Math.PI/2:Math.PI/2):(d>0?Math.PI:0);
     const shortL=len<30*T,fromEnd=O>0?ust:stop,toEnd=O>0?stop:ust;
-    for(const u of (shortL?[fromEnd+O*2*T]:[fromEnd+O*2*T,u0+len*.5,toEnd-O*7*T])){const [x,z]=P(u,lane(O));gantry2(x,z,face(O),toTown)}
-    for(const u of (shortL?[toEnd-O*2*T]:[toEnd-O*2*T,u0+len*.5])){const [x,z]=P(u,lane(-O));gantry2(x,z,face(-O),toLdn)}
-    if(M.rbEnd){const [x,z]=P(O>0?u1-T*.8:u0+T*.8,lane(O));gantry2(x,z,face(O),welcome)}
+    // where the motorway narrows to its two-lane link road, the gantry spans just that road instead of hanging over the verge
+    const sign=(u,d,tex)=>{const ut=u/T,narrow=ut<M.a+M.spA||ut>=M.b-M.spB;const [x,z]=P(u,narrow?(M.c+1)*T:lane(d));gantry2(x,z,face(d),tex,narrow?2.45*T:3*T)};
+    for(const u of (shortL?[fromEnd+O*2*T]:[fromEnd+O*2*T,u0+len*.5,toEnd-O*7*T]))sign(u,O,toTown);
+    for(const u of (shortL?[toEnd-O*2*T]:[toEnd-O*2*T,u0+len*.5]))sign(u,-O,toLdn);
+    if(M.rbEnd)sign(O>0?u1-T*.8:u0+T*.8,O,welcome);
     // fields on both sides: a post-and-rail fence a little way off the road, cattle grazing, now and then a farm
     for(const side of [-1,1]){
       const fw=side<0?w0-1.4*T:w1+1.4*T;
