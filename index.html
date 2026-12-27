@@ -4095,26 +4095,7 @@ for(const [name,[bx,by,side,along,scale,span]] of Object.entries(SITE_AT)){
 if(XD.shieldFlagPole)for(const dx of [-1.9,1.9]){const g=new THREE.Group();g.position.set(PLACES.phone.x+dx*T,0,22.3*T);g.scale.setScalar(SC);XD.shieldFlagPole(g,0,0,11,4.2);g.rotation.y=-Math.PI/2;scene.add(g)}
 // boats on the Thames: each one sails its own stretch between two bridges and loops round before it gets there
 const BOATS=[];
-if(XD.boatMakers){
-  const BM=XD.boatMakers,BS=9,cz=46*T,R=T*1.45;
-  const plan=[[0,'cruiser','SHIELD  I'],[1,'yacht'],[2,'tug'],[3,'cruiser','SHIELD  II'],[5,'yacht'],[6,'tug'],[7,'cruiser','SHIELD  III']];
-  plan.forEach(([i,kind,name],n)=>{
-    let m;try{m=kind==='cruiser'?BM.cruiser(name):BM[kind]()}catch(e){return}
-    const g=new THREE.Group();m.scale.setScalar(BS);g.add(m);scene.add(g);
-    const x0=(10*i+2)*T,x1=(10*i+10)*T,pad=R+12*BS;
-    BOATS.push({g,xmin:x0+pad,xmax:x1-pad,x:x0+pad+Math.random()*(x1-x0-2*pad),dir:n%2?-1:1,turn:false,phi:0,v:(kind==='cruiser'?55:kind==='tug'?45:38),ph:n*1.7,cz,R});
-  });
-}
-function updateBoats(dt,now){
-  for(const b of BOATS){
-    let x,z,h;
-    if(!b.turn){b.x+=b.dir*b.v*dt;if(b.dir>0&&b.x>b.xmax){b.turn=true;b.phi=-Math.PI/2;b.cx=b.xmax}else if(b.dir<0&&b.x<b.xmin){b.turn=true;b.phi=Math.PI/2;b.cx=b.xmin}
-      x=b.x;z=b.cz-b.dir*b.R;h=b.dir>0?0:Math.PI}
-    if(b.turn){b.phi+=b.v/b.R*dt;const end=b.dir>0?Math.PI/2:Math.PI*1.5;if(b.phi>=end){b.turn=false;b.dir=-b.dir;b.x=b.cx;x=b.x;z=b.cz-b.dir*b.R;h=b.dir>0?0:Math.PI}
-      else{x=b.cx+Math.cos(b.phi)*b.R;z=b.cz+Math.sin(b.phi)*b.R;h=b.phi+Math.PI/2}}
-    b.g.position.set(x,1+Math.sin(now*.0013+b.ph)*.7,z);b.g.rotation.set(Math.sin(now*.0011+b.ph)*.025,-h,Math.sin(now*.0009+b.ph)*.015);
-  }
-}
+function updateBoats(dt,now){if(typeof SHIPS!=='undefined')SHIPS.update(dt,now/1000)}
 // shops, petrol stations, the metro station and street furniture along our pavements
 {
   const avoid=[...Object.values(PLACES),...STOPS.map(s=>s.at),...BUSSTOPS];
@@ -4508,7 +4489,8 @@ const KIT=(()=>{
     else if(c===player.car&&Math.abs(c.steer||0)>.5&&sp<220){if(c.steer>0)R=1;else L=1}
     const U=u.mat.userData;U.uLamp.value.set(c.brake?1:0,c.fwd<-6?1:0,L*blink,R*blink);
     const siren=(c.ai==='cop'||(c===player.car&&stars()>0))&&!c.wreck,f=Math.floor(now/140)%2;U.uLamp2.value.set(siren&&f?1:0,siren&&!f?1:0,c.type==='taxi'&&c.ai==='traffic'?1:0,0);
-    U.uWreck.value=c.wreck?1:0;u.pool.visible=night.v>.5&&!c.wreck}
+    U.uWreck.value=c.wreck?1:0;u.pool.visible=night.v>.5&&!c.wreck;
+    if(u.doors){const open=c.dwell>0&&Math.abs(c.fwd)<6?1:0;for(const d of u.doors){d.v+=(open-d.v)*Math.min(1,dt*3.2);d.hinge.rotation.y=-d.s*d.v*1.35}}}
   // big vehicles keep their models but get physically based materials, spinning wheels and a contact shadow
   const conv=new Map();
   function pbrify(obj){obj.traverse(o=>{if(!o.isMesh)return;const one=mm=>{if(!mm||!(mm.isMeshLambertMaterial||mm.isMeshPhongMaterial))return mm;if(conv.has(mm))return conv.get(mm);
@@ -4522,6 +4504,134 @@ const KIT=(()=>{
       for(let i=0;i<10;i++){const a=i/10*TAU;P.add(cyl8,{x:Math.cos(a)*R*.32,y:Math.sin(a)*R*.32,z:sd*Wd*.45,rx:Math.PI/2,sx:R*.04,sy:Wd*.06,sz:R*.04,col:0xd8dde3,r:.15,m:1})}}
     return wheelCache[k]=merge(P.L)}
   const bigWheelMesh=(R,Wd)=>{const m=new THREE.Mesh(bigWheel(R,Wd),wheelMat);m.rotation.order='YXZ';return m};
+
+  // =================== BUSES: road passenger vehicles ===================
+  // A hollow body you can see into: lower skirt with wheel arches, a floor slab between the decks, a domed roof,
+  // window pillars, glazed sides and ends, two decks of seats, a staircase, yellow grab poles and a driver's cab.
+  // Folding doors on the kerb side open at stops. Wheels: steering fronts, dual rears.
+  const BUSK={
+    dd:    {H:1.74,clr:.1,sill:.42,mid:[.78,1.02],top:1.42,fa:.27,ra:-.24,r:.21,front:.5,glassF:[.3,.78],seat:0x2b4a8a,band:null,ext:null},
+    shield:{H:1.74,clr:.1,sill:.42,mid:[.78,1.02],top:1.42,fa:.27,ra:-.24,r:.21,front:.5,glassF:[.3,.78],seat:0x1d1d22,band:0xd4a83a,ext:'shield'},
+    coach: {H:1.42,clr:.1,sill:.62,mid:null,top:1.24,fa:.33,ra:-.24,ra2:-.35,r:.2,front:.5,glassF:[.4,1.2],seat:0x3b3f48,band:0xd4a83a,ext:'coach'}};
+  const blindTex={};
+  function blind(text,bg,fg){const k=text+bg;if(blindTex[k])return blindTex[k];const c=document.createElement('canvas');c.width=512;c.height=96;const x=c.getContext('2d');x.fillStyle=bg;x.fillRect(0,0,512,96);
+    x.fillStyle=fg;x.font='bold 58px Arial';x.textAlign='center';x.textBaseline='middle';x.fillText(text,256,52);const t=new THREE.CanvasTexture(c);return blindTex[k]=t}
+  const busGlass=new THREE.MeshPhysicalMaterial({color:0x0d161c,roughness:.05,metalness:.1,transparent:true,opacity:.42,envMapIntensity:1.5,clearcoat:1,clearcoatRoughness:.03,side:THREE.DoubleSide});envMats.push(busGlass);
+  function buildBusGeo(kind,color,lo){
+    const K=BUSK[kind],T0=kind==='coach'?TYPES.coach||{L:178,W:50}:TYPES[kind==='dd'?'bus':'shieldbus']||{L:165,W:50};
+    const L=T0.L,W=T0.W,X=f=>f*L,Y=f=>f*W,body=Parts(),glass=Parts();
+    const paint={r:.3,m:.35,c:1},PLAS=0x18191b,CHROME=0xd8dde3,GOLD=0xd4a83a,col=color,dark=0x0f1012;
+    // lower skirt: side silhouette with two (or three) wheel arches, extruded across the width
+    const s=new THREE.Shape(),ar=K.r*1.12,th=Math.asin(Math.min(.99,(K.r-K.clr)/ar)),dx=ar*Math.cos(th),axles=[K.fa,K.ra].concat(K.ra2?[K.ra2]:[]).sort((a,b)=>b-a);
+    s.moveTo(X(-.5),Y(K.clr+.02));s.lineTo(X(-.5),Y(K.sill));s.lineTo(X(.5),Y(K.sill));s.lineTo(X(.5),Y(K.clr+.05));s.quadraticCurveTo(X(.5),Y(K.clr),X(.49),Y(K.clr));
+    for(const ax of axles){s.lineTo(X(ax)+Y(dx),Y(K.clr));s.absarc(X(ax),Y(K.r),Y(ar),-th,Math.PI+th,false)}
+    s.lineTo(X(-.49),Y(K.clr));s.quadraticCurveTo(X(-.5),Y(K.clr),X(-.5),Y(K.clr+.02));
+    const bev=W*.05,lg=new THREE.ExtrudeGeometry(s,{depth:W-2*bev,bevelEnabled:true,bevelThickness:bev,bevelSize:bev*.9,bevelSegments:lo?1:3,curveSegments:lo?4:10});lg.translate(0,0,-(W-2*bev)/2);
+    body.add(lg,Object.assign({col,colFn:v=>.7+.3*clamp01(v.y/Y(.3))},paint));
+    // floor slab between the decks, domed roof, rear wall, front lower panel
+    if(K.mid)body.add(rbox(1,1,1,.12,lo?1:3),Object.assign({x:0,y:Y((K.mid[0]+K.mid[1])/2),sx:L,sy:Y(K.mid[1]-K.mid[0]),sz:W,col},paint));
+    const roofH=K.H-K.top,rh=Y(roofH),rr=Math.min(rh*.95,Y(.2)),rs=new THREE.Shape();
+    rs.moveTo(-L/2,0);rs.lineTo(L/2,0);rs.lineTo(L/2,rh-rr);rs.quadraticCurveTo(L/2,rh,L/2-rr,rh);rs.lineTo(-L/2+rr*.7,rh);rs.quadraticCurveTo(-L/2,rh,-L/2,rh-rr*.7);rs.lineTo(-L/2,0);
+    const rb2=W*.08,rg=new THREE.ExtrudeGeometry(rs,{depth:W-2*rb2,bevelEnabled:true,bevelThickness:rb2,bevelSize:rb2*.9,bevelSegments:lo?1:3,curveSegments:lo?3:8});rg.translate(0,0,-(W-2*rb2)/2);
+    body.add(rg,Object.assign({x:0,y:Y(K.top),col:kind==='coach'?0xe8e6e0:col},paint));
+    body.add(rbox(1,1,1,.12,2),Object.assign({x:X(-.485),y:Y((K.sill+K.top)/2),sx:X(.03),sy:Y(K.top-K.sill),sz:W,col},paint));
+    // window pillars down both sides and the corners
+    const gaps=kind==='coach'?9:7,x0=-.47,x1=.47;
+    const decks=K.mid?[[K.sill,K.mid[0]],[K.mid[1],K.top]]:[[K.sill,K.top]];
+    for(const [y0,y1] of decks)for(const sd of [-1,1]){for(let k=0;k<=gaps;k++){const px=lerp(x0,x1,k/gaps);body.add(rbox(1,1,1,.12,1),Object.assign({x:X(px),y:Y((y0+y1)/2),z:sd*(W/2-W*.02),sx:X(.012),sy:Y(y1-y0),sz:W*.04,col},paint))}
+      if(!lo)glass.add(BOX,{x:0,y:Y((y0+y1)/2),z:sd*(W/2-W*.012),sx:X(.94),sy:Y(y1-y0),sz:W*.004})
+      else body.add(BOX,{x:0,y:Y((y0+y1)/2),z:sd*(W/2-W*.012),sx:X(.94),sy:Y(y1-y0),sz:W*.006,col:0x10181e,r:.1,m:.2,c:1})}
+    // front: corner pillars, big windscreen, upper front windows, destination blind panel; rear window
+    for(const sd of [-1,1])body.add(rbox(1,1,1,.12,1),Object.assign({x:X(.49),y:Y((K.sill+K.top)/2),z:sd*W*.46,sx:X(.02),sy:Y(K.top-K.sill),sz:W*.08,col},paint));
+    const wsy=K.glassF;
+    if(!lo){glass.add(BOX,{x:X(.497),y:Y((wsy[0]+wsy[1])/2),sx:X(.006),sy:Y(wsy[1]-wsy[0]),sz:W*.84});
+      if(K.mid){glass.add(BOX,{x:X(.497),y:Y((K.mid[1]+K.top)/2),sx:X(.006),sy:Y(K.top-K.mid[1]-.04),sz:W*.84});body.add(BOX,{x:X(.497),y:Y((K.mid[1]+K.top)/2),sx:X(.008),sy:Y(K.top-K.mid[1]),sz:W*.03,col,r:paint.r,m:paint.m,c:1})}
+      glass.add(BOX,{x:X(-.5),y:Y(K.mid?(K.mid[1]+K.top)/2:(K.sill+K.top)/2+.1),sx:X(.006),sy:Y(K.mid?.3:.35),sz:W*.7});
+      if(kind!=='coach')body.add(BOX,{x:X(.497),y:Y(wsy[0]-.03),sx:X(.01),sy:Y(.06),sz:W*.92,col,r:paint.r,m:paint.m,c:1})}
+    else body.add(BOX,{x:X(.5),y:Y((wsy[0]+wsy[1])/2),sx:X(.008),sy:Y(wsy[1]-wsy[0]),sz:W*.84,col:0x10181e,r:.1,m:.2,c:1});
+    if(!lo){
+      // interior: floors, two-and-two seats with an aisle, a staircase, yellow poles, the driver's cab
+      body.add(BOX,{y:Y(K.sill-.06),sx:X(.96),sy:Y(.02),sz:W*.92,col:0x3a3b3f,r:.8});
+      const rows=(y,xa,xb,n)=>{for(let k=0;k<n;k++){const xx=lerp(xa,xb,k/(n-1));for(const sd of [-1,1]){
+          body.add(rbox(1,1,1,.12,1),{x:X(xx),y:Y(y+.06),z:sd*W*.26,sx:X(.03),sy:Y(.05),sz:W*.34,col:K.seat,r:.95});
+          body.add(rbox(1,1,1,.12,1),{x:X(xx-.02),y:Y(y+.17),z:sd*W*.26,rz:.12,sx:X(.012),sy:Y(.2),sz:W*.34,col:K.seat,r:.95});
+          body.add(BOX,{x:X(xx-.024),y:Y(y+.28),z:sd*W*.26,sx:X(.006),sy:Y(.02),sz:W*.3,col:0xc9c9c9,r:.3,m:.8})}}};
+      rows(K.sill-.05,-.44,kind==='coach'?.32:.05,kind==='coach'?11:6);
+      if(K.mid)rows(K.mid[1],-.44,.4,10);
+      if(K.mid)for(let k=0;k<6;k++)body.add(BOX,{x:X(.12-k*.03),y:Y(K.sill-.03+k*(K.mid[0]-K.sill+.05)/6),z:-W*.3,sx:X(.03),sy:Y(.03),sz:W*.28,col:0x2a2b2e,r:.7});   // staircase
+      for(const px of [.2,0,-.2,-.38])body.add(cyl8,{x:X(px),y:Y((K.sill+(K.mid?K.mid[0]:K.top))/2),z:W*.08,sx:W*.012,sy:Y((K.mid?K.mid[0]:K.top)-K.sill),sz:W*.012,col:0xf2c21b,r:.3,m:.4});
+      body.add(rbox(1,1,1,.12,1),{x:X(.36),y:Y(K.sill+.15),z:W*.12,sx:X(.008),sy:Y(.34),sz:W*.04,col:0x22262b,r:.2,m:.3}); // cab partition
+      body.add(new THREE.TorusGeometry(Y(.07),Y(.012),6,16),{x:X(.44),y:Y(K.sill+.14),z:W*.26,ry:Math.PI/2,rz:.6,order:'YXZ',col:0x111111,r:.5});
+      body.add(sphMid,{x:X(.4),y:Y(K.sill+.13),z:W*.26,sx:Y(.1),sy:Y(.11),sz:W*.09,col:kind==='shield'?0x1a1a1d:0x2b3b55,r:.9});
+      body.add(sphHi,{x:X(.405),y:Y(K.sill+.27),z:W*.26,sx:Y(.045),sy:Y(.055),sz:W*.045,col:0xd9a479,r:.55});
+      // lamps: headlamps, indicators, fogs; tail clusters, reverse lamps
+      for(const sd of [-1,1]){
+        body.add(rbox(1,1,1,.12,2),{x:X(.502),y:Y(K.clr+.14),z:sd*W*.37,sx:X(.006),sy:Y(.07),sz:W*.14,col:0xffffff,r:.05,f:1});
+        body.add(BOX,{x:X(.502),y:Y(K.clr+.23),z:sd*W*.4,sx:X(.006),sy:Y(.04),sz:W*.08,col:0xffaa33,r:.05,f:sd<0?4:5});
+        body.add(rbox(1,1,1,.12,2),{x:X(-.502),y:Y(K.sill-.06),z:sd*W*.44,sx:X(.006),sy:Y(.2),sz:W*.06,col:0xff2222,r:.05,f:2});
+        body.add(BOX,{x:X(-.502),y:Y(K.sill+.08),z:sd*W*.44,sx:X(.006),sy:Y(.05),sz:W*.06,col:0xffaa33,r:.05,f:sd<0?4:5});
+        body.add(BOX,{x:X(-.502),y:Y(K.clr+.12),z:sd*W*.3,sx:X(.006),sy:Y(.04),sz:W*.06,col:0xffffff,r:.05,f:3});
+        // mirrors on long arms
+        body.add(BOX,{x:X(.48),y:Y(wsy[1]-.02),z:sd*(W/2+W*.06),rx:sd*.3,sx:X(.008),sy:Y(.02),sz:W*.14,col:dark,r:.4});
+        body.add(rbox(1,1,1,.12,2),{x:X(.49),y:Y(wsy[1]-.14),z:sd*(W/2+W*.12),sx:X(.012),sy:Y(.18),sz:W*.08,col:dark,r:.3});
+        body.add(BOX,{x:X(.497),y:Y(wsy[1]-.14),z:sd*(W/2+W*.12),sx:X(.003),sy:Y(.15),sz:W*.06,col:0xa8c0d0,r:.02,m:1})}
+      // bumpers, plates, grille, rear engine vents, roof vents and hatches, wipers
+      body.add(rbox(1,1,1,.12,2),{x:X(.497),y:Y(K.clr+.05),sx:X(.02),sy:Y(.09),sz:W*1.0,col:PLAS,r:.6});
+      body.add(rbox(1,1,1,.12,2),{x:X(-.497),y:Y(K.clr+.05),sx:X(.02),sy:Y(.09),sz:W*1.0,col:PLAS,r:.6});
+      body.add(BOX,{x:X(.505),y:Y(K.clr+.05),sx:X(.003),sy:Y(.06),sz:W*.3,col:0xf2f2ee,r:.3});body.add(BOX,{x:X(-.505),y:Y(K.clr+.2),sx:X(.003),sy:Y(.06),sz:W*.3,col:0xf2c21b,r:.3});
+      for(let k=0;k<5;k++)body.add(BOX,{x:X(-.503),y:Y(K.clr+.18+k*.035),z:-W*.1,sx:X(.004),sy:Y(.012),sz:W*.4,col:0x1a1b1d,r:.6});
+      for(const sd of [-1,1])body.add(BOX,{x:X(.503),y:Y(wsy[0]+.08),z:sd*W*.18,rx:sd*.9,sx:X(.003),sy:Y(.3),sz:W*.01,col:0x111111,r:.5});
+      for(const px of [.25,-.05,-.3])body.add(rbox(1,1,1,.12,2),{x:X(px),y:Y(K.H+.01),sx:X(.06),sy:Y(.03),sz:W*.3,col:kind==='coach'?0xd0cec8:0x2a2b2e,r:.5});
+      if(kind==='coach')body.add(rbox(1,1,1,.12,2),{x:X(-.1),y:Y(K.H+.03),sx:X(.3),sy:Y(.06),sz:W*.6,col:0xd8d6d0,r:.4}); // air-con pod
+      // doorways (dark), the doors themselves are separate so they can open
+      for(const [dx2,dw] of kind==='coach'?[[.42,.08],[-.02,.07]]:[[.36,.1],[-.03,.1]])body.add(BOX,{x:X(dx2),y:Y((K.clr+.04+wsy[1])/2),z:-W/2-W*.004,sx:X(dw),sy:Y(wsy[1]-K.clr-.04),sz:W*.004,col:0x07080a,r:.6});
+      // coach luggage bay doors
+      if(kind==='coach')for(const sd of [-1,1])for(let k=0;k<3;k++)body.add(BOX,{x:X(.05-k*.15),y:Y((K.clr+K.sill)/2+.06),z:sd*(W/2+W*.003),sx:X(.003),sy:Y(K.sill-K.clr-.18),sz:W*.004,col:dark,r:.6});
+    }
+    // liveries
+    if(K.band){const bands=kind==='coach'?[K.sill+.03,K.H-.05]:[K.sill-.03,K.mid[1]-.02,K.top+.02];for(const by of bands)for(const sd of [-1,1])body.add(BOX,{y:Y(by),z:sd*(W/2+W*.003),sx:X(.96),sy:Y(.035),sz:W*.004,col:K.band,r:.2,m:1})}
+    // wheels sit with the hubs; calipers stay with the body
+    return{body:merge(body.L),glass:glass.L.length?merge(glass.L):null,axles,r:Y(K.r),W,L,K}}
+  const busCache={};
+  function concat(gs){let n=0;for(const g of gs)n+=g.attributes.position.count;const out=new THREE.BufferGeometry();
+    for(const k of Object.keys(gs[0].attributes)){const isz=gs[0].attributes[k].itemSize,arr=new Float32Array(n*isz);let o=0;for(const g of gs){arr.set(g.attributes[k].array,o);o+=g.attributes[k].array.length}out.setAttribute(k,new THREE.BufferAttribute(arr,isz))}
+    out.computeBoundingSphere();return out}
+  function dualWheel(R,Wd){const k='dual'+R+Wd;if(wheelCache[k])return wheelCache[k];const a=wheelGeo(R,Wd,'steel',false);return wheelCache[k]=concat([a,a.clone().translate(0,0,-Wd*1.05)])}
+  function makeBus(c){
+    const kind=c.type==='coach'?'coach':c.type==='shieldbus'?'shield':'dd',color=kind==='dd'?'#c8102e':kind==='shield'?'#0e0e11':c.color;
+    const key=kind+color;let G=busCache[key];if(!G)G=busCache[key]={hi:buildBusGeo(kind,color,false),lo:buildBusGeo(kind,color,true)};
+    const hiG=G.hi,root=new THREE.Group(),lod=new THREE.LOD(),hi=new THREE.Group(),bodyG=new THREE.Group();root.add(lod);
+    const mat=carBase.clone();mat.userData={uLamp:{value:new THREE.Vector4()},uLamp2:{value:new THREE.Vector4()},uWreck:{value:0}};mat.onBeforeCompile=carBase.onBeforeCompile;mat.customProgramCacheKey=carBase.customProgramCacheKey;envMats.push(mat);if(envTex)mat.envMap=envTex;
+    const bm=new THREE.Mesh(hiG.body,mat);bm.castShadow=true;bm.receiveShadow=true;bodyG.add(bm);
+    if(hiG.glass){const gm=new THREE.Mesh(hiG.glass,busGlass);gm.renderOrder=2;bodyG.add(gm)}
+    const L=hiG.L,W=hiG.W,K=hiG.K,Y=f=>f*W,X=f=>f*L;
+    // destination blind and liveries
+    const route=kind==='shield'?'X1  SHIELD HQ':kind==='coach'?'SHIELD EXPRESS':['11  WESTMINSTER','15  TOWER HILL','24  VICTORIA','453  DEPTFORD','88  CLAPHAM'][c.id%5];
+    const bl=new THREE.Mesh(new THREE.PlaneGeometry(W*.7,Y(.13)),new THREE.MeshBasicMaterial({map:blind(route,'#111','#ffb347')}));bl.position.set(X(.506),Y(K.mid?(K.mid[0]+K.mid[1])/2:K.glassF[1]-.07),0);bl.rotation.y=Math.PI/2;bodyG.add(bl);
+    if(kind==='shield'){const logoM=XD.shieldTex?new THREE.MeshBasicMaterial({map:XD.shieldTex}):null;
+      for(const sd of [-1,1]){if(logoM){const lg=new THREE.Mesh(new THREE.PlaneGeometry(Y(.42),Y(.42)),logoM);lg.position.set(X(-.3),Y((K.mid[0]+K.mid[1])/2+.05),sd*(W/2+.8));lg.rotation.y=sd>0?0:Math.PI;bodyG.add(lg)}
+        const wd=new THREE.Mesh(new THREE.PlaneGeometry(L*.5,L*.09),new THREE.MeshBasicMaterial({map:SHIELDWORD,transparent:true}));wd.position.set(X(.04),Y((K.clr+K.sill)/2+.02),sd*(W/2+.8));wd.rotation.y=sd>0?0:Math.PI;bodyG.add(wd)}}
+    if(kind==='coach')for(const sd of [-1,1]){const t=new THREE.Mesh(new THREE.PlaneGeometry(L*.66,L*.08),new THREE.MeshBasicMaterial({map:COACHSIDE,transparent:true}));t.position.set(-X(.04),Y(K.sill-.12),sd*(W/2+.8));t.rotation.y=sd>0?0:Math.PI;bodyG.add(t)}
+    if(kind==='dd')for(const sd of [-1,1]){const t=new THREE.Mesh(new THREE.PlaneGeometry(L*.3,L*.045),new THREE.MeshBasicMaterial({map:blind('LONDON','rgba(0,0,0,0)','#f2efe6'),transparent:true}));t.position.set(-X(.15),Y((K.mid[0]+K.mid[1])/2),sd*(W/2+.8));t.rotation.y=sd>0?0:Math.PI;bodyG.add(t)}
+    // folding doors on the kerb side (left): two leaves each, hinged at the outer edges
+    const doors=[];const doorMat=new THREE.MeshStandardMaterial({color:new THREE.Color(color).multiplyScalar(.85),roughness:.35,metalness:.3});envMats.push(doorMat);if(envTex)doorMat.envMap=envTex;
+    const leafGeo=(w,h)=>{const P=Parts();P.add(BOX,{x:w/2,y:h/2,sx:w,sy:h,sz:W*.012,col:0xffffff,r:.35,m:.3});return P.L[0].geo};
+    for(const [dx2,dw] of kind==='coach'?[[.42,.08],[-.02,.07]]:[[.36,.1],[-.03,.1]]){const h=Y(K.glassF[1]-K.clr-.05),lw=X(dw)/2;
+      for(const s2 of [-1,1]){const hinge=new THREE.Group();hinge.position.set(X(dx2)+s2*X(dw)/2,Y(K.clr+.05),-W/2-W*.012);
+        const leaf=new THREE.Group();const frame=new THREE.Mesh(new THREE.BoxGeometry(lw,h,W*.012),doorMat);frame.position.set(-s2*lw/2,h/2,0);
+        const pane=new THREE.Mesh(new THREE.BoxGeometry(lw*.8,h*.62,W*.014),busGlass);pane.position.set(-s2*lw/2,h*.62,0);leaf.add(frame,pane);hinge.add(leaf);bodyG.add(hinge);doors.push({hinge,s:s2,v:0})}}
+    hi.add(bodyG);
+    // wheels: single steering fronts, dual rears
+    const wheels=[],R=hiG.r,Wd=W*.16,fg=wheelGeo(R,Wd,'steel',false),rg=dualWheel(R,Wd*.9);
+    for(const ax of hiG.axles)for(const sd of [-1,1]){const front=ax===K.fa;const steer=new THREE.Group();steer.position.set(X(ax),R,sd*(W/2-(front?W*.08:W*.07)));const side=new THREE.Group();if(sd<0)side.rotation.y=Math.PI;
+      const sp=new THREE.Mesh(front?fg:rg,wheelMat);side.add(sp);steer.add(side);hi.add(steer);wheels.push({steer,spin:sp,front,sgn:sd<0?-1:1})}
+    const sh=new THREE.Mesh(shadowGeo,shadowMat);sh.scale.set(L*1.08,1,W*1.3);sh.position.y=.7;sh.renderOrder=1;hi.add(sh);
+    const pl=new THREE.Mesh(shadowGeo,poolMat);pl.scale.set(L*.9,1,W*2.4);pl.position.set(L*.85,.9,0);pl.visible=false;hi.add(pl);
+    const lm=new THREE.Mesh(G.lo.body,mat);lm.castShadow=true;const lo=new THREE.Group();lo.add(lm,sh.clone());
+    lod.addLevel(hi,0);lod.addLevel(lo,isTouch?520:820);
+    root.userData={kit:true,bus:true,body:new THREE.Color(),tail:new THREE.Color(),wheels:[],lb:null,mat,bodyG,wk:wheels,pool:pl,doors,lastFwd:0,lastA:c.a,pitch:0,pv:0,roll:0,rv:0,bounce:0,bv:0,
+      dispose(){mat.dispose();doorMat.dispose();for(const m of [mat,doorMat]){const i=envMats.indexOf(m);if(i>=0)envMats.splice(i,1)}}};
+    return root}
 
   // =================== PEOPLE ===================
   // skeleton: 0 root, 1 hips, 2 spine, 3 chest, 4 neck, 5 head, 6/7/8 left upper arm/forearm/hand, 9/10/11 right, 12/13/14 left thigh/shin/foot, 15/16/17 right
@@ -4701,9 +4811,212 @@ const KIT=(()=>{
     hm.lean+=(Math.max(-.18,Math.min(.18,-turn*sp*.03))-hm.lean)*Math.min(1,dt*5);B[0].rotation.set(0,0,hm.lean);
     // swap to the low-detail mesh in the distance
     const dd=(m.position.x-camera.position.x)**2+(m.position.z-camera.position.z)**2,far=dd>(isTouch?380:560)**2;hm.hi.visible=!far;hm.lo.visible=far}
-  return{makeCar,updateCar,pbrify,addShadow,bigWheelMesh,outfit,PLAYER_OUTFIT,makeHuman,animate,refreshEnv,night,envMats};
+  return{makeCar,makeBus,updateCar,pbrify,addShadow,bigWheelMesh,outfit,PLAYER_OUTFIT,makeHuman,animate,refreshEnv,night,envMats};
 })();
 
+// ================= SHIPS: marine vessels =================
+// Completely separate from the road vehicles: lofted hulls (pointed bow, transom stern, flare, sheer, rounded bilge,
+// antifouling below the waterline, boot-top stripe, weathering streaks), wet teak or steel decks, tiered
+// superstructures with a glazed bridge, portholes, railings, mast with radar and antennas, navigation lights,
+// anchors and chain, propeller and rudder, lifebuoys, fenders, funnels. They float on a wave field with
+// buoyancy (heave, pitch and roll from four sample points), carry momentum, steer with a rudder, heel in turns
+// and leave a foam wake and bow wave.
+const SHIPS=(()=>{
+  const TAU=Math.PI*2,clamp01=v=>v<0?0:v>1?1:v,lerp=(a,b,t)=>a+(b-a)*t,wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+  // ---- marine materials (their own configuration, nothing shared with cars or buses) ----
+  const M={
+    hull:new THREE.MeshStandardMaterial({vertexColors:true,roughness:.55,metalness:.3,side:THREE.DoubleSide}),
+    deck:new THREE.MeshStandardMaterial({vertexColors:true,roughness:.22,metalness:.05}),   // wet deck: glossy
+    paint:new THREE.MeshStandardMaterial({vertexColors:true,roughness:.4,metalness:.1}),
+    metal:new THREE.MeshStandardMaterial({vertexColors:true,roughness:.3,metalness:.9}),
+    glass:new THREE.MeshPhysicalMaterial({color:0x0a1820,roughness:.03,metalness:.2,transparent:true,opacity:.6,clearcoat:1,clearcoatRoughness:.02,envMapIntensity:1.6}),
+    foam:new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:.55,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4})};
+  for(const k of ['hull','deck','paint','metal','glass'])KIT.envMats.push(M[k]);
+  const navMat=c=>new THREE.MeshBasicMaterial({color:c,fog:false});
+  const glowTex=(()=>{const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d'),g=x.createRadialGradient(32,32,0,32,32,32);g.addColorStop(0,'rgba(255,255,255,1)');g.addColorStop(.3,'rgba(255,255,255,.35)');g.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=g;x.fillRect(0,0,64,64);return new THREE.CanvasTexture(c)})();
+  const foamTex=(()=>{const c=document.createElement('canvas');c.width=64;c.height=64;const x=c.getContext('2d');for(let i=0;i<400;i++){x.fillStyle=`rgba(255,255,255,${Math.random()*.5})`;x.beginPath();x.arc(Math.random()*64,Math.random()*64,Math.random()*3+.5,0,7);x.fill()}
+    const g=x.createRadialGradient(32,32,4,32,32,32);g.addColorStop(0,'rgba(0,0,0,0)');g.addColorStop(1,'rgba(0,0,0,1)');x.globalCompositeOperation='destination-out';x.fillStyle=g;x.fillRect(0,0,64,64);return new THREE.CanvasTexture(c)})();
+  // ---- small geometry collector (positions, normals, colours) ----
+  function Bag(){const L=[];return{L,add(g,o){o=o||{};const m=new THREE.Matrix4().compose(new THREE.Vector3(o.x||0,o.y||0,o.z||0),new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rx||0,o.ry||0,o.rz||0)),new THREE.Vector3(o.sx==null?1:o.sx,o.sy==null?1:o.sy,o.sz==null?1:o.sz));L.push({g,m,c:new THREE.Color(o.c==null?0xffffff:o.c),cf:o.cf})}}}
+  function bake(bag){let n=0;const gs=bag.L.map(p=>{const g=p.g.index?p.g.toNonIndexed():p.g;n+=g.attributes.position.count;return g});const P=new Float32Array(n*3),N=new Float32Array(n*3),C=new Float32Array(n*3);let o=0;const v=new THREE.Vector3(),nm=new THREE.Matrix3();
+    bag.L.forEach((p,k)=>{const g=gs[k],pa=g.attributes.position,na=g.attributes.normal;nm.getNormalMatrix(p.m);for(let i=0;i<pa.count;i++,o++){v.fromBufferAttribute(pa,i).applyMatrix4(p.m);P[o*3]=v.x;P[o*3+1]=v.y;P[o*3+2]=v.z;const c=p.cf?p.cf(v,p.c):p.c;C[o*3]=c.r;C[o*3+1]=c.g;C[o*3+2]=c.b;
+      if(na){v.fromBufferAttribute(na,i).applyMatrix3(nm).normalize();N[o*3]=v.x;N[o*3+1]=v.y;N[o*3+2]=v.z}}});
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(P,3));g.setAttribute('normal',new THREE.BufferAttribute(N,3));g.setAttribute('color',new THREE.BufferAttribute(C,3));g.computeBoundingSphere();return g}
+  const BX=new THREE.BoxGeometry(1,1,1),CY=s=>new THREE.CylinderGeometry(1,1,1,s),SP=(a,b)=>new THREE.SphereGeometry(1,a,b),cy6=CY(6),cy12=CY(12),cy20=CY(20),sp8=SP(8,6),sp14=SP(14,10);
+  const rrect=(w,h,d,r)=>{const s=new THREE.Shape(),x=w/2-r,y=h/2-r;s.moveTo(-x,-h/2);s.lineTo(x,-h/2);s.quadraticCurveTo(w/2,-h/2,w/2,-y);s.lineTo(w/2,y);s.quadraticCurveTo(w/2,h/2,x,h/2);s.lineTo(-x,h/2);s.quadraticCurveTo(-w/2,h/2,-w/2,y);s.lineTo(-w/2,-y);s.quadraticCurveTo(-w/2,-h/2,-x,-h/2);
+    const b=Math.min(r,d/2)*.7,g=new THREE.ExtrudeGeometry(s,{depth:Math.max(.01,d-2*b),bevelEnabled:true,bevelThickness:b,bevelSize:b*.8,bevelSegments:2,curveSegments:3});g.translate(0,0,-(d-2*b)/2);return g};
+  // superstructure block with a raked front and rounded corners in plan, built from a side profile
+  function cabin(len,h,w,rakeF,rakeR){const s=new THREE.Shape();s.moveTo(-len/2,0);s.lineTo(len/2,0);s.lineTo(len/2-rakeF,h);s.lineTo(-len/2+rakeR,h);s.lineTo(-len/2,0);
+    const b=Math.min(w*.12,h*.3),g=new THREE.ExtrudeGeometry(s,{depth:w-2*b,bevelEnabled:true,bevelThickness:b,bevelSize:b*.8,bevelSegments:2,curveSegments:2});g.translate(0,0,-(w-2*b)/2);return g}
+
+  // ---- hull: lofted sections from transom to stem ----
+  function hull(o,lo){const {L,B,D,F}=o,NX=lo?16:44,NY=lo?6:14,u0=o.bowStart;
+    const half=x=>{const u=x/(L/2);let b=B/2;if(u>u0){const t=(u-u0)/(1-u0);b*=Math.pow(Math.max(0,1-Math.pow(t,o.bowP)),.55)}if(u<-.82)b*=lerp(1,o.transom,(-.82-u)/.18);return Math.max(b,.01)};
+    const deckY=x=>{const u=x/(L/2);return F+o.sheer*F*Math.pow(Math.max(0,u),2)+.12*F*Math.pow(Math.max(0,-u),2)};
+    const keel=x=>{const u=x/(L/2);return D*(u>.55?1-.85*Math.pow((u-.55)/.45,1.6):u<-.85?.75:1)};
+    const width=(x,y)=>{const u=x/(L/2),dk=keel(x),dy=deckY(x),b=half(x);if(y>=0)return b*(1+o.flare*(y/dy)*Math.max(0,u-.1));const k=Math.min(1,-y/dk);return b*Math.pow(Math.max(0,1-Math.pow(k,2.4)),.5)*.97+b*.03};
+    const P=[],C=[],I=[],cHull=new THREE.Color(o.hull),cAnti=new THREE.Color(o.anti||0x6e1d18),cBoot=new THREE.Color(o.boot||0x111214),cTop=new THREE.Color(o.topStripe||o.hull);
+    const col=(x,y,dy)=>{if(y<-.4)return cAnti;if(y<F*.09)return cBoot;if(o.topStripe&&y>dy-F*.12)return cTop;const k=.88+.12*Math.sin(x*.21)*Math.sin(x*.067+y*.4);// weathering: faint streaks
+      const rust=(Math.sin(x*.9)*Math.sin(x*.37)>.93&&y>F*.15)?.15:0;return cHull.clone().multiplyScalar(k).lerp(new THREE.Color(0x6b3a1e),rust)};
+    for(const sd of [1,-1]){const base=P.length/3;
+      for(let i=0;i<=NX;i++){const x=-L/2+L*i/NX,dk=keel(x),dy=deckY(x);for(let j=0;j<=NY;j++){const y=lerp(-dk,dy,j/NY);P.push(x,y,sd*width(x,y));const c=col(x,y,dy);C.push(c.r,c.g,c.b)}}
+      for(let i=0;i<NX;i++)for(let j=0;j<NY;j++){const a=base+i*(NY+1)+j,b=a+NY+1;if(sd>0)I.push(a,b,a+1,b,b+1,a+1);else I.push(a,a+1,b,b,a+1,b+1)}}
+    // transom (flat stern) cap
+    {const x=-L/2,dk=keel(x),dy=deckY(x),base=P.length/3;for(let j=0;j<=NY;j++){const y=lerp(-dk,dy,j/NY),w=width(x,y);P.push(x,y,w,x,y,-w);const c=col(x,y,dy);C.push(c.r,c.g,c.b,c.r,c.g,c.b)}
+      for(let j=0;j<NY;j++){const a=base+j*2;I.push(a,a+2,a+1,a+1,a+2,a+3)}}
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.setIndex(I);g.computeVertexNormals();
+    // deck surface following the sheer
+    const DP=[],DC=[],DI=[],cd=new THREE.Color(o.deck);for(let i=0;i<=NX;i++){const x=-L/2+L*i/NX,dy=deckY(x)-.6,w=width(x,dy+.6)*.97;const k=.9+.1*((i%2)?1:.85);DP.push(x,dy,-w,x,dy,w);DC.push(cd.r*k,cd.g*k,cd.b*k,cd.r*k,cd.g*k,cd.b*k)}
+    for(let i=0;i<NX;i++){const a=i*2;DI.push(a,a+1,a+2,a+1,a+3,a+2)}
+    const dg=new THREE.BufferGeometry();dg.setAttribute('position',new THREE.Float32BufferAttribute(DP,3));dg.setAttribute('color',new THREE.Float32BufferAttribute(DC,3));dg.setIndex(DI);dg.computeVertexNormals();
+    // waterline foam ring
+    const FP=[],FU=[],FI=[],n=lo?20:48;for(let i=0;i<=n;i++){const t=i/n*TAU,x=Math.cos(t)*L/2*1.0,side=Math.sin(t)>=0?1:-1,w=width(Math.max(-L/2,Math.min(L/2,x)),0)*side;
+        const ox=Math.cos(t)*(L/2+B*.35),oz=w+side*B*.3;FP.push(x,0,w,ox,0,oz);FU.push(i/n,0,i/n,1)}
+    for(let i=0;i<n;i++){const a=i*2;FI.push(a,a+1,a+2,a+1,a+3,a+2)}
+    const fg=new THREE.BufferGeometry();fg.setAttribute('position',new THREE.Float32BufferAttribute(FP,3));fg.setAttribute('uv',new THREE.Float32BufferAttribute(FU,2));fg.setIndex(FI);fg.computeVertexNormals();
+    return{g,dg,fg,deckY,width,half}}
+
+  const ringMat=(()=>{const c=document.createElement('canvas');c.width=4;c.height=64;const x=c.getContext('2d'),g=x.createLinearGradient(0,0,0,64);g.addColorStop(0,'rgba(255,255,255,.75)');g.addColorStop(.35,'rgba(255,255,255,.25)');g.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=g;x.fillRect(0,0,4,64);
+    const t=new THREE.CanvasTexture(c);return new THREE.MeshBasicMaterial({map:t,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,side:THREE.DoubleSide})})();
+  function nameTex(t){const c=document.createElement('canvas');c.width=512;c.height=96;const x=c.getContext('2d');x.clearRect(0,0,512,96);x.fillStyle='#d4a83a';x.font='bold 64px Georgia, serif';x.textAlign='center';x.textBaseline='middle';x.fillText(t,256,50);return new THREE.CanvasTexture(c)}
+
+  // ---- vessel designs ----
+  const DESIGNS={
+    cruiser:{L:300,B:64,D:16,F:17,bowStart:.42,bowP:1.7,transom:.86,sheer:.35,flare:.12,hull:0x14243f,topStripe:0xd4a83a,deck:0x6b4a2e,v:62},
+    tug:    {L:175,B:62,D:18,F:20,bowStart:.3, bowP:1.5,transom:.9, sheer:.75,flare:.18,hull:0x7d1b22,topStripe:0x141416,deck:0x4a4d52,v:48},
+    yacht:  {L:215,B:50,D:11,F:17,bowStart:.25,bowP:2.2,transom:.8, sheer:.45,flare:.22,hull:0xf4f4f1,boot:0x14243f,deck:0x9a7448,v:70}};
+  function build(kind,name,lo){const o=DESIGNS[kind],H=hull(o,lo),{L,B,F}=o,dY=H.deckY,wd=H.width;
+    const paint=Bag(),metal=Bag(),glass=Bag(),lights=[];const WHITE=0xf3f2ee,GOLD=0xd4a83a,DARK=0x1b1d21;
+    const rail=(xa,xb,h,step)=>{for(const sd of [-1,1]){let px=null,pz=null,py=null;for(let x=xa;x<=xb+1e-3;x+=step){const y=dY(x),z=sd*(wd(x,y)-1.2);
+        metal.add(cy6,{x,y:y+h/2,z,sx:.45,sy:h,sz:.45,c:0xc9ccd1});
+        if(px!=null)for(const hh of [h*.5,h]){const dx=x-px,dz=z-pz,dy=(y-py),len=Math.hypot(dx,dz,dy);metal.add(BX,{x:(x+px)/2,y:(y+py)/2+hh,z:(z+pz)/2,ry:-Math.atan2(dz,dx),rz:Math.atan2(dy,Math.hypot(dx,dz)),sx:len,sy:.5,sz:.5,c:0xd8dade})}
+        px=x;pz=z;py=y}}};
+    const portholes=(xa,xb,n,y)=>{if(lo)return;for(const sd of [-1,1])for(let k=0;k<n;k++){const x=lerp(xa,xb,k/(n-1)),z=sd*(wd(x,y)+.15);
+        metal.add(new THREE.TorusGeometry(2.1,.55,6,14),{x,y,z,ry:0,c:0xb9bcc2});glass.add(new THREE.CircleGeometry(1.8,12),{x,y,z:z+sd*.05,ry:sd>0?0:Math.PI})}};
+    const navLights=(x,y,halfW,mastX,mastY,sternX)=>{lights.push({p:[x,y,-halfW],c:0xff2a2a},{p:[x,y,halfW],c:0x2aff5a},{p:[mastX,mastY,0],c:0xffffff},{p:[sternX,dY(sternX)+6,0],c:0xffffff})};
+    const mast=(x,y,h)=>{metal.add(cy6,{x,y:y+h/2,sx:1.2,sy:h,sz:1.2,c:0xd7d9dd});metal.add(BX,{x,y:y+h*.72,sx:2,sy:1,sz:18,c:0xd7d9dd});
+      for(const sd of [-1,1])metal.add(cy6,{x:x-1,y:y+h*.72+6,z:sd*7,sx:.35,sy:12,sz:.35,c:0x222222});return{x,y:y+h*.86}};
+    const anchors=()=>{if(lo)return;for(const sd of [-1,1]){const x=L*.4,y=F*.55,z=sd*(wd(x,y)+.8);
+        metal.add(cy12,{x,y,z,rx:Math.PI/2,sx:2.4,sy:1.5,sz:2.4,c:0x2a2b2e});                                   // hawse pipe
+        metal.add(BX,{x:x-.5,y:y-6,z,sx:1.2,sy:9,sz:.9,c:0x3b3d40});                                           // shank
+        metal.add(BX,{x:x-.5,y:y-10.5,z,rz:.0,sx:7,sy:1.4,sz:1.2,c:0x3b3d40});                                 // crown
+        for(const s2 of [-1,1])metal.add(new THREE.ConeGeometry(1.4,3.6,4),{x:x-.5+s2*3.4,y:y-9.2,z,rz:-s2*.6,c:0x3b3d40}); // flukes
+        for(let k=0;k<7;k++)metal.add(new THREE.TorusGeometry(1.1,.3,4,8),{x:x-3-k*1.9,y:dY(x)+.4,z:sd*(wd(x,dY(x))*.35),ry:k%2?Math.PI/2:0,rx:Math.PI/2,c:0x55575b})}}; // chain on deck
+    const bollards=(xs)=>{if(lo)return;for(const x of xs)for(const sd of [-1,1]){const y=dY(x);metal.add(cy12,{x,y:y+2,z:sd*wd(x,y)*.7,sx:1.4,sy:4,sz:1.4,c:0x26272a})}};
+    const buoys=(xs,y,h)=>{if(lo)return;for(const x of xs)for(const sd of [-1,1])metal.add(new THREE.TorusGeometry(2.4,.8,6,14),{x,y:dY(x)+h*.6,z:sd*(wd(x,dY(x))-.6),c:0xf06a1e})};
+    let prop={x:-L*.42,y:-o.D*.55},rudder={x:-L*.49,y:-o.D*.45},radar=null,funnel=null;
+    if(kind==='cruiser'){
+      // main saloon with long windows, upper saloon, wheelhouse forward, open sun deck aft with canopy, funnel
+      paint.add(cabin(L*.62,26,B*.84,9,4),{x:-L*.08,y:F,c:WHITE});
+      if(!lo)for(const sd of [-1,1])glass.add(BX,{x:-L*.08,y:F+14,z:sd*B*.42,sx:L*.56,sy:9,sz:.4});
+      for(const sd of [-1,1])for(let k=0;k<12;k++)paint.add(BX,{x:-L*.36+k*L*.05,y:F+14,z:sd*(B*.42+.3),sx:1.6,sy:9.4,sz:.6,c:WHITE});
+      paint.add(cabin(L*.26,18,B*.72,7,3),{x:L*.04,y:F+26,c:WHITE});
+      if(!lo){glass.add(cabin(L*.25,9,B*.73,5,2),{x:L*.04,y:F+31});paint.add(BX,{x:L*.04,y:F+44.5,sx:L*.28,sy:1.6,sz:B*.78,c:0x111316})}
+      paint.add(BX,{x:-L*.06,y:F+26.6,sx:L*.6,sy:1.2,sz:B*.86,c:0x6b4a2e}); // sun deck
+      if(!lo){rail(-L*.38,-L*.1,6,7);for(const sd of [-1,1])for(let k=0;k<5;k++)paint.add(BX,{x:-L*.32+k*L*.045,y:F+29,z:sd*B*.25,sx:3,sy:3,sz:12,c:0x2c3e66});
+        paint.add(BX,{x:-L*.26,y:F+40,sx:L*.22,sy:.8,sz:B*.8,c:0xf2efe8});for(const sx of [-1,1])for(const sd of [-1,1])metal.add(cy6,{x:-L*.26+sx*L*.1,y:F+33.5,z:sd*B*.38,sx:.5,sy:13,sz:.5,c:0xc9ccd1})}
+      funnel={x:-L*.02,y:F+44,h:16,r:5.5};
+      const m=mast(L*.1,F+44,26);radar={x:L*.1,y:F+44+20};navLights(L*.17,F+40,B*.37,m.x,m.y,-L*.49);
+      rail(-L*.48,L*.42,7,8);portholes(-L*.38,L*.28,14,F*.45);anchors();bollards([L*.36,-L*.44]);buoys([-L*.2,L*.25],F,7);
+    }
+    if(kind==='tug'){
+      // tall wheelhouse forward of midships, big funnel, towing winch and hook aft, tyre fenders all round
+      paint.add(cabin(L*.36,22,B*.7,3,3),{x:L*.04,y:F,c:WHITE});
+      paint.add(cabin(L*.22,20,B*.62,4,2),{x:L*.1,y:F+22,c:WHITE});
+      if(!lo){glass.add(cabin(L*.215,10,B*.63,3.5,1.5),{x:L*.1,y:F+30});paint.add(BX,{x:L*.1,y:F+42.5,sx:L*.25,sy:1.4,sz:B*.68,c:0x111316});
+        for(const sd of [-1,1])for(let k=0;k<3;k++)glass.add(new THREE.CircleGeometry(2,12),{x:L*(-.06+k*.08),y:F+12,z:sd*(B*.35+.2),ry:sd>0?0:Math.PI})}
+      funnel={x:-L*.12,y:F+22,h:26,r:7};
+      const m=mast(L*.12,F+42,22);radar={x:L*.12,y:F+42+16};navLights(L*.2,F+38,B*.33,m.x,m.y,-L*.49);
+      if(!lo){metal.add(cy20,{x:-L*.3,y:F+6,rx:Math.PI/2,sx:6,sy:B*.45,sz:6,c:0x3a3c40});metal.add(BX,{x:-L*.3,y:F+6,sx:10,sy:12,sz:B*.55,c:0x2a2b2e});
+        metal.add(new THREE.TorusGeometry(3,.8,6,12,Math.PI*1.4),{x:-L*.43,y:F+6,c:0x202124});
+        // tyre fenders around the hull and a big bow fender
+        for(const sd of [-1,1])for(let k=0;k<9;k++){const x=-L*.42+k*L*.1,y=F*.5;metal.add(new THREE.TorusGeometry(3.2,1.5,6,12),{x,y,z:sd*(wd(x,y)+1.4),c:0x151516})}
+        metal.add(cy12,{x:L*.5,y:F*.55,rz:Math.PI/2,sx:7,sy:B*.45,sz:7,c:0x151516})}
+      rail(-L*.45,L*.4,6,8);anchors();bollards([L*.3,-L*.2,-L*.4]);buoys([L*.25],F,6);
+    }
+    if(kind==='yacht'){
+      // sleek stepped decks with raked glass, flybridge with a radar arch, teak aft deck, swim platform
+      paint.add(cabin(L*.46,15,B*.78,14,2),{x:-L*.02,y:F,c:WHITE});
+      if(!lo){glass.add(cabin(L*.44,7,B*.79,11,1.5),{x:-L*.02,y:F+6});for(const sd of [-1,1])glass.add(BX,{x:L*.1,y:F*.5,z:sd*(wd(L*.1,F*.5)+.2),sx:L*.22,sy:2.4,sz:.3})}
+      paint.add(cabin(L*.3,11,B*.66,10,1),{x:-L*.06,y:F+15,c:WHITE});
+      if(!lo)glass.add(cabin(L*.28,5,B*.67,8,1),{x:-L*.06,y:F+19});
+      if(!lo){metal.add(new THREE.TorusGeometry(B*.28,1.4,6,18,Math.PI),{x:-L*.12,y:F+26,ry:Math.PI/2,c:WHITE});paint.add(BX,{x:-L*.46,y:2,sx:L*.06,sy:1.6,sz:B*.8,c:0x9a7448})}
+      const m=mast(-L*.12,F+26+B*.26,10);radar={x:-L*.12,y:F+26+B*.28};navLights(L*.12,F+14,B*.39,m.x,m.y,-L*.48);
+      rail(L*.05,L*.46,5,7);anchors();
+    }
+    if(funnel){paint.add(cy20,{x:funnel.x,y:funnel.y+funnel.h/2,sx:funnel.r,sy:funnel.h,sz:funnel.r*1.25,c:0x141416});paint.add(cy20,{x:funnel.x,y:funnel.y+funnel.h*.7,sx:funnel.r*1.03,sy:funnel.h*.18,sz:funnel.r*1.29,c:GOLD})}
+    // propeller (spins) and rudder (turns): separate pieces under the stern
+    const propG=new THREE.Group(),bl=Bag();bl.add(cy12,{rz:Math.PI/2,sx:1.6,sy:4,sz:1.6,c:0xb08d57});for(let k=0;k<4;k++)bl.add(BX,{y:Math.cos(k/4*TAU)*3.4,z:Math.sin(k/4*TAU)*3.4,rx:k/4*TAU,ry:.35,sx:.6,sy:6,sz:2.4,c:0xb08d57});
+    const pm=new THREE.Mesh(bake(bl),M.metal);propG.add(pm);propG.position.set(prop.x,prop.y,0);
+    const rg=Bag();rg.add(BX,{x:-3,y:0,sx:7,sy:o.D*.8,sz:1,c:0x2a2b2e});const rm=new THREE.Mesh(bake(rg),M.metal);const rudG=new THREE.Group();rudG.add(rm);rudG.position.set(rudder.x+3,rudder.y,0);
+    // radar scanner (rotates)
+    let radG=null;if(radar&&!lo){radG=new THREE.Group();const rb=Bag();rb.add(BX,{sx:2,sy:1.4,sz:14,c:0xf2f2ee});rb.add(cy12,{y:-1.5,sx:1.4,sy:2,sz:1.4,c:0x2a2b2e});radG.add(new THREE.Mesh(bake(rb),M.paint));radG.position.set(radar.x,radar.y,0)}
+    const out={hull:H.g,deck:H.dg,foam:H.fg,paint:paint.L.length?bake(paint):null,metal:metal.L.length?bake(metal):null,glass:glass.L.length?bake(glass):null,propG,rudG,radG,lights,o,name};
+    return out}
+  function makeShip(kind,name){const hi=build(kind,name,false),lo=build(kind,name,true),o=hi.o;
+    const root=new THREE.Group(),float=new THREE.Group(),lod=new THREE.LOD();root.add(float);float.add(lod);
+    const level=(b,isHi)=>{const g=new THREE.Group();const add=(geo,mat,sh)=>{if(!geo)return;const m=new THREE.Mesh(geo,mat);m.castShadow=!!sh;m.receiveShadow=true;g.add(m);return m};
+      add(b.hull,M.hull,true);add(b.deck,M.deck);add(b.paint,M.paint,true);add(b.metal,M.metal,isHi);add(b.glass,M.glass);
+      if(isHi){g.add(b.propG,b.rudG);if(b.radG)g.add(b.radG)}return g};
+    const H=level(hi,true),Lo=level(lo,false);lod.addLevel(H,0);lod.addLevel(Lo,900);
+    // name boards on the bows and the stern
+    if(name){const nm=new THREE.MeshBasicMaterial({map:nameTex(name),transparent:true});for(const sd of [-1,1]){const p=new THREE.Mesh(new THREE.PlaneGeometry(o.L*.22,o.L*.04),nm);const x=o.L*.3;p.position.set(x,o.F*.62,sd*(hi.o.B/2*1.0+1.6));p.rotation.y=sd>0?0:Math.PI;H.add(p)}
+      const p=new THREE.Mesh(new THREE.PlaneGeometry(o.B*.7,o.B*.13),nm);p.position.set(-o.L/2-.4,o.F*.6,0);p.rotation.y=-Math.PI/2;H.add(p)}
+    // navigation lights: lamps plus glow, brighter after dark
+    const navs=hi.lights.map(l=>{const m=new THREE.Mesh(sp8,navMat(l.c));m.scale.setScalar(1.6);m.position.set(...l.p);H.add(m);
+      const s=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,color:l.c,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending}));s.position.set(...l.p);s.scale.setScalar(16);H.add(s);return s});
+    // waterline foam ring rides with the hull's yaw but stays on the water
+    const ring=new THREE.Mesh(hi.foam,ringMat);ring.position.y=.9;ring.renderOrder=3;root.add(ring);
+    const S={root,float,H,prop:hi.propG,rud:hi.rudG,radar:hi.radG,navs,ring,o,kind,x:0,z:0,h:0,v:0,omega:0,rud:0,heave:0,hv:0,pitch:0,pv:0,roll:0,rv:0,emit:0};
+    S.rudderG=hi.rudG;return S}
+
+  // ---- water: a gentle wave field the hulls ride on ----
+  const wave=(x,z,t)=>1.2*Math.sin(x*.011+t*1.15)+.8*Math.sin(z*.017-t*.85+x*.004)+.45*Math.sin((x+z)*.025+t*1.7);
+  // ---- wake: one pooled set of foam patches for every vessel ----
+  const WN=420,wake=new THREE.InstancedMesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),new THREE.MeshBasicMaterial({map:foamTex,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,polygonOffset:true,polygonOffsetFactor:-5,polygonOffsetUnits:-5}),WN);
+  wake.frustumCulled=false;wake.count=0;wake.renderOrder=4;const WP=[],dm=new THREE.Object3D(),wc=new THREE.Color();for(let i=0;i<WN;i++)wake.setColorAt(i,wc.setRGB(0,0,0));
+  let wi=0;const spawnFoam=(x,z,vx,vz,s0,s1,life,a)=>{const p=WP[wi]||(WP[wi]={});Object.assign(p,{x,z,vx,vz,s0,s1,life,t:0,a,rot:Math.random()*6});wi=(wi+1)%WN};
+  function updateWake(dt){let n=0;for(const p of WP){if(!p||p.t>=p.life)continue;p.t+=dt;p.x+=p.vx*dt;p.z+=p.vz*dt;p.vx*=.985;p.vz*=.985;const k=p.t/p.life,s=lerp(p.s0,p.s1,Math.sqrt(k)),a=p.a*(1-k)*(1-k);
+      dm.position.set(p.x,1.1,p.z);dm.rotation.set(0,p.rot,0);dm.scale.set(s,1,s);dm.updateMatrix();wake.setMatrixAt(n,dm.matrix);wake.setColorAt(n,wc.setRGB(a,a,a));n++}
+    wake.count=n;wake.instanceMatrix.needsUpdate=true;if(wake.instanceColor)wake.instanceColor.needsUpdate=true}
+  // ---- loop route on each stretch of river (autopilot target) ----
+  function routePoint(b,s){const Ls=b.xmax-b.xmin,R=b.R,tot=2*Ls+2*Math.PI*R;s=((s%tot)+tot)%tot;
+    if(s<Ls)return[b.xmin+s,b.cz-R];s-=Ls;if(s<Math.PI*R){const t=-Math.PI/2+s/R;return[b.xmax+Math.cos(t)*R,b.cz+Math.sin(t)*R]}s-=Math.PI*R;
+    if(s<Ls)return[b.xmax-s,b.cz+R];s-=Ls;const t=Math.PI/2+s/R;return[b.xmin+Math.cos(t)*R,b.cz+Math.sin(t)*R]}
+  function step(S,b,dt,t){const o=S.o;
+    // autopilot steers for a point ahead on the route; the rudder has a slew rate and the hull has turning inertia
+    b.s+=Math.max(10,S.v)*dt;const [tx,tz]=routePoint(b,b.s+o.L*.9);const want=Math.atan2(tz-S.z,tx-S.x),err=wrap(want-S.h);
+    const rt=Math.max(-.6,Math.min(.6,err*2.4));S.rud+=Math.max(-dt*.7,Math.min(dt*.7,rt-S.rud));
+    S.omega+=(S.rud*S.v*.0045-S.omega*1.6)*dt;S.h+=S.omega*dt;
+    const vt=o.v*(1-.45*Math.abs(S.rud)/.6);S.v+=Math.max(-6*dt,Math.min(4*dt,vt-S.v));
+    const fx=Math.cos(S.h),fz=Math.sin(S.h),slip=-S.omega*S.v*.35;S.x+=fx*S.v*dt-fz*slip*dt;S.z+=fz*S.v*dt+fx*slip*dt;
+    // if the hull has drifted far from its route, the route waits for it
+    const [px,pz]=routePoint(b,b.s);if(Math.hypot(px-S.x,pz-S.z)>o.L*1.4)b.s-=S.v*dt*.8;
+    // buoyancy: sample the waves at bow, stern and both sides; heave, pitch and roll follow on damped springs
+    const L2=o.L*.42,B2=o.B*.45,sx=-fz,sz=fx;
+    const hb=wave(S.x+fx*L2,S.z+fz*L2,t),hs=wave(S.x-fx*L2,S.z-fz*L2,t),hp=wave(S.x-sx*B2,S.z-sz*B2,t),hst=wave(S.x+sx*B2,S.z+sz*B2,t);
+    const heaveT=(hb+hs+hp+hst)/4,pitchT=Math.atan2(hb-hs,2*L2),rollT=Math.atan2(hp-hst,2*B2)*.8-S.omega*S.v*.012;
+    const m=o.L/200;S.hv+=((heaveT-S.heave)*9/m-S.hv*2.2)*dt;S.heave+=S.hv*dt;S.pv+=((pitchT-S.pitch)*7/m-S.pv*2)*dt;S.pitch+=S.pv*dt;S.rv+=((rollT-S.roll)*5/m-S.rv*1.6)*dt;S.roll+=S.rv*dt;
+    S.root.position.set(S.x,0,S.z);S.root.rotation.y=-S.h;S.float.position.y=S.heave;S.float.rotation.set(S.roll,0,S.pitch);
+    if(S.prop)S.prop.rotation.x+=S.v*dt*.25;if(S.rudderG)S.rudderG.rotation.y=-S.rud*.9;if(S.radar)S.radar.rotation.y+=dt*2.2;
+    const nv=KIT.night.v;for(const s of S.navs){s.scale.setScalar(nv?26:12);s.material.opacity=nv?1:.55}
+    S.ring.material.opacity=.4+.5*Math.min(1,S.v/o.v);
+    // wake: a V of foam from the stern quarters plus a centreline trail, and a bow wave
+    S.emit-=dt;if(S.emit<=0&&S.v>6){S.emit=.09;const k=S.v/o.v;
+      for(const sd of [-1,1]){const x=S.x-fx*o.L*.45+sx*sd*o.B*.35,z=S.z-fz*o.L*.45+sz*sd*o.B*.35;spawnFoam(x,z,-fx*S.v*.15+sx*sd*S.v*.22,-fz*S.v*.15+sz*sd*S.v*.22,o.B*.4,o.B*1.5,5,.5*k)}
+      spawnFoam(S.x-fx*o.L*.5,S.z-fz*o.L*.5,-fx*S.v*.1,-fz*S.v*.1,o.B*.5,o.B*1.2,6,.6*k);
+      for(const sd of [-1,1])spawnFoam(S.x+fx*o.L*.42+sx*sd*o.B*.35,S.z+fz*o.L*.42+sz*sd*o.B*.35,sx*sd*S.v*.3,sz*sd*S.v*.3,o.B*.2,o.B*.7,1.6,.45*k)}}
+  const fleet=[];
+  function launch(kind,name,stretch){const S=makeShip(kind,name);scene.add(S.root);fleet.push({S,b:stretch});S.x=stretch.xmin+Math.random()*(stretch.xmax-stretch.xmin);
+    stretch.s=S.x-stretch.xmin;const [x,z]=routePoint(stretch,stretch.s);S.x=x;S.z=z;S.h=0;S.v=DESIGNS[kind].v*.8;return S}
+  scene.add(wake);
+  return{launch,update(dt,t){dt=Math.min(.05,dt);for(const f of fleet)step(f.S,f.b,dt,t);updateWake(dt)},fleet,DESIGNS};
+})();
+
+// the fleet: each vessel works its own stretch of the Thames between two bridges
+{const cz=46*T,R=T*1.45,plan=[[0,'cruiser','SHIELD I'],[1,'yacht'],[2,'tug'],[3,'cruiser','SHIELD II'],[5,'yacht'],[6,'tug'],[7,'cruiser','SHIELD III']];
+  for(const [i,kind,name] of plan){const L=SHIPS.DESIGNS[kind].L,x0=(10*i+2)*T,x1=(10*i+10)*T,pad=R+L/2+60;if(x1-x0-2*pad<40)continue;
+    try{SHIPS.launch(kind,name||null,{xmin:x0+pad,xmax:x1-pad,cz,R,s:0})}catch(e){console.warn('ship',e)}}}
 // cars
 const CG={wheel:new THREE.CylinderGeometry(5.5,5.5,4.5,12)};CG.wheel.rotateX(Math.PI/2);
 const CM={tire:new THREE.MeshLambertMaterial({color:0x141414}),glass:new THREE.MeshPhongMaterial({color:0x1a2730,shininess:90,specular:0x8899aa}),head:new THREE.MeshBasicMaterial({color:0xfff2c4}),
@@ -4714,6 +5027,7 @@ function part(mat,w,h,d,x,y,z,sh){const m=new THREE.Mesh(unitBox,mat);m.scale.se
 const KIT_CARS=new Set(['compact','sedan','sports','taxi','police','van','limo']);
 function buildCar(c){
   if(KIT_CARS.has(c.type))return KIT.makeCar(c);
+  if(c.type==='bus'||c.type==='shieldbus'||c.type==='coach')return KIT.makeBus(c);
   if(c.type==='coach')return buildCoach(c);
   if(c.type==='shieldbus')return buildShieldBus(c);
   const dm=driveCarMesh(c);if(dm)return dm;
